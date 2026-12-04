@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cia3
+  labels:
+    name: cia3
+    project: devops-cia3

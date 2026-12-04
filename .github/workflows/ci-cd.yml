@@ -1,0 +1,181 @@
+# ============================================================
+#  DevOps CIA-3 | Component-2
+#  End-to-end pipeline: CI (test) -> Build & push image -> CD (deploy to Kubernetes) -> verify
+# ============================================================
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  NODE_VERSION: '22'
+
+jobs:
+  # ---------------------------------------------------------
+  # 1. CI — unit tests
+  # ---------------------------------------------------------
+  test:
+    name: Lint & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Run unit tests (Jest + Supertest)
+        working-directory: app
+        run: npm run test:ci
+
+      - name: Dependency vulnerability audit
+        working-directory: app
+        run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
+
+  # ---------------------------------------------------------
+  # 2. CI — validate Kubernetes manifests
+  # ---------------------------------------------------------
+  validate-manifests:
+    name: Validate K8s Manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install kubeconform
+        run: |
+          curl -sSL -o kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
+          tar -xzf kubeconform.tar.gz kubeconform
+          sudo install -m 0755 kubeconform /usr/local/bin/kubeconform
+          kubeconform -v
+
+      - name: Validate manifests against the Kubernetes API schema
+        # -ignore-missing-schemas lets the CRDs (ServiceMonitor, PrometheusRule) pass
+        run: |
+          kubeconform -summary -verbose \
+            -kubernetes-version 1.31.0 \
+            -ignore-missing-schemas \
+            k8s/ monitoring/grafana-dashboard-configmap.yaml
+
+  # ---------------------------------------------------------
+  # 3. Build the Docker image and push it to GHCR
+  # ---------------------------------------------------------
+  build-and-push:
+    name: Build & Push Docker Image
+    needs: [ test, validate-manifests ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Derive image tags & labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./app
+          file: ./app/Dockerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ---------------------------------------------------------
+  # 4. CD — deploy to a real Kubernetes cluster and verify
+  # ---------------------------------------------------------
+  deploy:
+    name: Deploy to Kubernetes (kind) & Verify
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: cia3-ci
+          node_image: kindest/node:v1.31.0
+
+      - name: Build image inside the runner
+        run: docker build -t devops-cia3-app:${{ github.sha }} ./app
+
+      - name: Load image into the kind cluster
+        run: kind load docker-image devops-cia3-app:${{ github.sha }} --name cia3-ci
+
+      - name: Apply manifests
+        run: |
+          kubectl apply -f k8s/00-namespace.yaml
+          kubectl apply -f k8s/01-configmap.yaml
+          kubectl apply -f k8s/02-deployment.yaml
+          kubectl apply -f k8s/03-service.yaml
+          kubectl apply -f k8s/04-hpa.yaml
+
+      - name: Roll out the freshly built image
+        run: |
+          kubectl -n cia3 set image deployment/devops-cia3-app \
+            app=devops-cia3-app:${{ github.sha }}
+          kubectl -n cia3 rollout status deployment/devops-cia3-app --timeout=180s
+
+      - name: Show cluster state
+        run: |
+          kubectl get nodes -o wide
+          kubectl -n cia3 get deploy,rs,pods,svc,hpa -o wide
+
+      - name: Smoke test the deployed service
+        run: |
+          kubectl -n cia3 run smoke --rm -i --restart=Never --image=curlimages/curl:8.10.1 -- \
+            sh -c 'set -e;
+              curl -fsS http://devops-cia3-app.cia3.svc.cluster.local/healthz; echo;
+              curl -fsS http://devops-cia3-app.cia3.svc.cluster.local/api/info; echo;
+              curl -fsS http://devops-cia3-app.cia3.svc.cluster.local/metrics | head -20'
+
+      - name: Deployment summary
+        if: always()
+        run: |
+          {
+            echo "### Deployment result"
+            echo ""
+            echo "| item | value |"
+            echo "|---|---|"
+            echo "| image | devops-cia3-app:${{ github.sha }} |"
+            echo "| namespace | cia3 |"
+            echo "| replicas ready | $(kubectl -n cia3 get deploy devops-cia3-app -o jsonpath='{.status.readyReplicas}') |"
+          } >> "$GITHUB_STEP_SUMMARY"

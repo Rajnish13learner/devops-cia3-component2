@@ -1,0 +1,71 @@
+# Helm values for prometheus-community/kube-prometheus-stack
+# Installs: Prometheus Operator + Prometheus + Alertmanager + Grafana + node-exporter + kube-state-metrics
+# Tuned small so it runs comfortably on a laptop kind cluster.
+
+fullnameOverride: monitoring
+
+# ---------------- Prometheus ----------------
+prometheus:
+  service:
+    type: NodePort
+    nodePort: 31900
+  prometheusSpec:
+    retention: 2h
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    # Discover ServiceMonitors / PrometheusRules in EVERY namespace,
+    # not only those carrying the Helm release label.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        memory: 1Gi
+
+# ---------------- Grafana ----------------
+grafana:
+  enabled: true
+  adminUser: admin
+  adminPassword: admin123          # demo only
+  service:
+    type: NodePort
+    nodePort: 31300
+  defaultDashboardsTimezone: browser
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard     # any ConfigMap with this label is auto-imported
+      searchNamespace: ALL
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+# ---------------- Alertmanager ----------------
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+
+# ---------------- cluster add-ons ----------------
+nodeExporter:
+  enabled: true
+kubeStateMetrics:
+  enabled: true
+
+# kind does not expose these control-plane endpoints, so skip their scrape jobs
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false

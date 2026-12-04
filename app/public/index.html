@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DevOps CIA-3 | Component-2</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --line:#2b3340; --fg:#e6edf3; --muted:#8b949e; --ok:#3fb950; --accent:#58a6ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif; background:var(--bg); color:var(--fg); }
+  .wrap { max-width:860px; margin:0 auto; padding:48px 24px; }
+  h1 { font-size:28px; margin:0 0 6px; letter-spacing:-0.02em; }
+  p.sub { color:var(--muted); margin:0 0 32px; }
+  .pill { display:inline-block; background:rgba(63,185,80,.12); color:var(--ok); border:1px solid rgba(63,185,80,.3); padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; margin-bottom:28px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+  .k { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.08em; margin-bottom:6px; }
+  .v { font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; word-break:break-all; }
+  button { background:var(--accent); color:#04121f; border:0; border-radius:8px; padding:10px 16px; font-weight:650; font-size:14px; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:18px; }
+  pre { background:#0b0f15; border:1px solid var(--line); border-radius:10px; padding:14px; overflow:auto; font-size:12.5px; color:#9fb3c8; max-height:240px; }
+  a { color:var(--accent); }
+  .links { color:var(--muted); font-size:13px; margin-top:24px; line-height:1.9; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <span class="pill">● live</span>
+  <h1>DevOps CIA-3 &mdash; Component&nbsp;2</h1>
+  <p class="sub">CI/CD &rarr; Docker &rarr; Kubernetes &rarr; Prometheus &amp; Grafana</p>
+
+  <div class="grid">
+    <div class="card"><div class="k">Serving pod</div><div class="v" id="pod">…</div></div>
+    <div class="card"><div class="k">Version</div><div class="v" id="ver">…</div></div>
+    <div class="card"><div class="k">Namespace</div><div class="v" id="ns">…</div></div>
+    <div class="card"><div class="k">Uptime (s)</div><div class="v" id="up">…</div></div>
+  </div>
+
+  <div class="row">
+    <button onclick="burst(200)">Send 200 requests</button>
+    <button class="ghost" onclick="refresh()">Refresh pod info</button>
+    <button class="ghost" onclick="location.href='/metrics'">View /metrics</button>
+  </div>
+
+  <pre id="log">ready.</pre>
+
+  <div class="links">
+    App: <code>http://localhost:31080</code> &middot;
+    Prometheus: <a href="http://localhost:31900">http://localhost:31900</a> &middot;
+    Grafana: <a href="http://localhost:31300">http://localhost:31300</a>
+  </div>
+</div>
+<script>
+  const log = (m) => { const el = document.getElementById('log'); el.textContent = m + "\n" + el.textContent; };
+  async function refresh() {
+    const r = await fetch('/api/info'); const j = await r.json();
+    document.getElementById('pod').textContent = j.pod;
+    document.getElementById('ver').textContent = 'v' + j.version;
+    document.getElementById('ns').textContent = j.namespace;
+    document.getElementById('up').textContent = j.uptimeSeconds;
+  }
+  async function burst(n) {
+    log('sending ' + n + ' requests…');
+    let ok = 0, err = 0, pods = new Set();
+    await Promise.all([...Array(n)].map(async () => {
+      try {
+        const r = await fetch('/api/work?ms=' + Math.floor(Math.random() * 120));
+        const j = await r.json();
+        if (r.ok) { ok++; if (j.pod) pods.add(j.pod); } else err++;
+      } catch (e) { err++; }
+    }));
+    log(`done: ${ok} ok / ${err} errors · pods hit: ${[...pods].join(', ') || 'n/a'}`);
+    refresh();
+  }
+  refresh(); setInterval(refresh, 5000);
+</script>
+</body>
+</html>

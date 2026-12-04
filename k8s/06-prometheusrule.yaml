@@ -1,0 +1,43 @@
+# Alerting rules evaluated by Prometheus (visible under Alerts in the UI).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: devops-cia3-app-rules
+  namespace: cia3
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: devops-cia3-app.rules
+      rules:
+        - alert: AppHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{app="devops-cia3-app",status_code=~"5.."}[2m]))
+            /
+            clamp_min(sum(rate(http_requests_total{app="devops-cia3-app"}[2m])), 0.001) > 0.05
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "5xx error rate above 5% for devops-cia3-app"
+            description: "The simulated failure path is returning more than 5% 5xx responses over 2 minutes."
+
+        - alert: AppHighLatencyP95
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum(rate(http_request_duration_seconds_bucket{app="devops-cia3-app"}[5m])) by (le)
+            ) > 1
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "p95 latency above 1s for devops-cia3-app"
+
+        - alert: AppInstanceDown
+          expr: up{job="devops-cia3-app"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "A devops-cia3-app target is down"

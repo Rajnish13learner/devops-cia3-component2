@@ -1,0 +1,20 @@
+# Tells the Prometheus Operator to scrape our app's /metrics endpoint.
+# Requires kube-prometheus-stack (installs the ServiceMonitor CRD).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: devops-cia3-app
+  namespace: cia3
+  labels:
+    release: monitoring         # picked up by the stack's serviceMonitorSelector
+spec:
+  namespaceSelector:
+    matchNames: ["cia3"]
+  selector:
+    matchLabels:
+      app: devops-cia3-app
+  endpoints:
+    - port: http                # the named port on the Service
+      path: /metrics
+      interval: 10s
+      scrapeTimeout: 5s

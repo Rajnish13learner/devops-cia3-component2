@@ -1,0 +1,27 @@
+# kind cluster for the CIA-3 end-to-end DevOps project
+# 1 control-plane + 2 workers so Deployment replicas really spread across nodes.
+# extraPortMappings expose the NodePorts on localhost:
+#   31080 -> web app | 31300 -> Grafana | 31900 -> Prometheus
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: cia3-e2e
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+    extraPortMappings:
+      - containerPort: 31080
+        hostPort: 31080
+        protocol: TCP
+      - containerPort: 31300
+        hostPort: 31300
+        protocol: TCP
+      - containerPort: 31900
+        hostPort: 31900
+        protocol: TCP
+  - role: worker
+  - role: worker
